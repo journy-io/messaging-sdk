@@ -1,6 +1,6 @@
 {
   "name": "@journyio/messaging-sdk",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "description": "Journy In-App Messaging Library",
   "main": "dist/journy-messages.js",
   "module": "dist/journy-messages.esm.js",
@@ -10,7 +10,7 @@
     "react-dom": ">=16.8.0"
   },
   "dependencies": {
-    "dompurify": "^3.0.0"
+    "dompurify": "^3.5.2"
   },
   "keywords": [
     "journy",

@@ -102,9 +102,10 @@ interface Props {
   userId?: string;
   accountId?: string;
   entityType: 'user' | 'account';
+  verification?: string; // from your server, when identity verification is on
 }
 
-export function JournyWidget({ writeKey, userId, accountId, entityType }: Props) {
+export function JournyWidget({ writeKey, userId, accountId, entityType, verification }: Props) {
   const messagingRef = useRef<JournyMessaging | null>(null);
 
   useEffect(() => {
@@ -113,13 +114,14 @@ export function JournyWidget({ writeKey, userId, accountId, entityType }: Props)
       entityType,
       userId,
       accountId,
+      verification,
     });
 
     return () => {
       messagingRef.current?.destroy();
       messagingRef.current = null;
     };
-  }, [writeKey, entityType, userId, accountId]);
+  }, [writeKey, entityType, userId, accountId, verification]);
 
   return null; // The SDK manages its own DOM
 }
@@ -158,7 +160,8 @@ import { JournyMessaging } from '@journyio/messaging-sdk';
 window.React = React;
 window.ReactDOM = ReactDOM;
 
-export function useJournyMessaging(user: { id: string } | null) {
+// `verification` comes from your server, when identity verification is on
+export function useJournyMessaging(user: { id: string; verification?: string } | null) {
   const messagingRef = useRef<JournyMessaging | null>(null);
 
   useEffect(() => {
@@ -168,13 +171,14 @@ export function useJournyMessaging(user: { id: string } | null) {
       writeKey: 'your-write-key',
       entityType: 'user',
       userId: user.id,
+      verification: user.verification,
     });
 
     return () => {
       messagingRef.current?.destroy();
       messagingRef.current = null;
     };
-  }, [user?.id]);
+  }, [user?.id, user?.verification]);
 
   return messagingRef;
 }
@@ -203,6 +207,7 @@ const messaging = new JournyMessaging({
   userId: 'user-123',                 // Optional: User ID
   accountId: 'account-456',           // Optional: Account ID
   entityType: 'user',                 // Required: 'user' or 'account'
+  verification: hashFromYourServer,   // Optional: HMAC of userId/accountId, see Identity verification
   apiEndpoint: 'https://analyze.journy.io', // Optional: API base URL
   pollingInterval: 30000,            // Optional: Polling interval in ms (default: 30000)
   isCollapsed: false,                // Optional: Start collapsed or expanded
@@ -219,19 +224,48 @@ const messaging = new JournyMessaging({
 | `userId` | `string` | No | - | Current user ID |
 | `accountId` | `string` | No | - | Current account ID |
 | `entityType` | `'user' \| 'account'` | Yes | - | Type of entity to fetch messages for |
+| `verification` | `string` | When identity verification is on | - | HMAC-SHA256 as lowercase hex, computed on your server: of the `userId` when `entityType` is `'user'`, of the `accountId` when it is `'account'`. See [Identity verification](#identity-verification). |
 | `apiEndpoint` | `string` | No | `'https://analyze.journy.io'` | API base URL |
 | `pollingInterval` | `number` | No | `30000` | Interval in milliseconds to poll for new messages |
 | `isCollapsed` | `boolean` | No | `false` | Whether the widget starts collapsed |
 | `styles` | `'default' \| 'none' \| { url: string } \| { css: string }` | No | `'default'` | Style injection mode |
 | `renderTarget` | `'self' \| 'parent' \| 'top'` | No | `'self'` | Which document to render the widget in (useful for iframes) |
 | `hideUntilMessages` | `boolean` | No | `true` | Keep the widget hidden until the first message has been fetched. Set to `false` to mount the widget shell immediately. |
-| `displayMode` | `'widget' \| 'list' \| 'banner'` | No | `'list'` | How messages are surfaced. See [Display Modes](#display-modes) below. |
-| `bannerPosition` | `'top-left' \| 'top-center' \| 'top-right' \| 'bottom-left' \| 'bottom-center' \| 'bottom-right'` | No | `'top-center'` | Anchor for `displayMode: 'banner'`. Ignored in other modes. |
-| `bannerAutoDismissMs` | `number` | No | `20000` | Auto-dismiss delay (ms) for banner mode. Set to `0` to keep the banner on screen until the user dismisses it manually. Ignored in other modes. |
+| `displayMode` | `'widget' \| 'list'` | No | `'list'` | How messages are surfaced. See [Display Modes](#display-modes) below. |
+| `bannerPosition` | `'top-left' \| 'top-center' \| 'top-right' \| 'bottom-left' \| 'bottom-center' \| 'bottom-right'` | No | `'top-center'` | Where [banner messages](#banner-messages) appear. |
+| `bannerAutoDismissMs` | `number` | No | `20000` | Auto-dismiss delay (ms) for [banner messages](#banner-messages). Set to `0` to keep a banner on screen until the user dismisses it. |
+
+### Identity verification
+
+The write key is public, so when **identity verification** is on for any enabled site of your Journy business, the in-app message API also asks for proof of who the widget is for: an HMAC-SHA256 as lowercase hex, keyed with that site's identity-verification secret. It is the hash of the `userId` when `entityType` is `'user'`, of the `accountId` when it is `'account'`; the other ID is not checked. Without it every request answers `401` and the widget shows no messages (`onError` and the console get an `http` error with `status: 401` that says what to check; the SDK keeps polling, less and less often). SDK 1.0.9 and older cannot send it.
+
+Compute the hash **on your server** and hand it to the page; never put the secret in browser code. The same hash works for the tracker's identify call.
+
+```typescript
+// Server side (Node.js)
+import { createHmac } from 'crypto';
+
+const verification = createHmac('sha256', process.env.JOURNY_VERIFICATION_SECRET)
+  .update(currentUser.id)
+  .digest('hex');
+// Render `verification` into the page or return it from your session endpoint.
+```
+
+```typescript
+// Browser
+const messaging = new JournyMessaging({
+  writeKey: 'your-write-key',
+  entityType: 'user',
+  userId: 'user-123',
+  verification: hashFromYourServer, // the hash of 'user-123'
+});
+```
+
+For `entityType: 'account'`, hash the `accountId` instead. The hash is compared as text, so an uppercase one is refused (.NET: `Convert.ToHexString(...).ToLowerInvariant()`). Hash the ID exactly as you pass it to the SDK, without URL-encoding either. The SDK sends the hash as the `x-journy-verification` header on every in-app message request; without the option it sends nothing extra, as before.
 
 ## Display Modes
 
-The SDK can surface messages in three different ways via `displayMode`:
+The SDK can surface messages in two ways via `displayMode`:
 
 - **`'widget'`** — Compact, draggable single-message widget anchored to the
   viewport. The user pages through messages with prev/next arrows. See
@@ -239,28 +273,22 @@ The SDK can surface messages in three different ways via `displayMode`:
 - **`'list'`** *(default)* — Resizable scrollable panel listing all messages
   at once. Best for dashboards and message-history surfaces. See
   [`docs/list-mode.md`](docs/list-mode.md).
-- **`'banner'`** — Slim strip pinned to one of six viewport edges, showing
-  the current message and auto-dismissing after a configurable delay
-  (default **20 seconds**) without user interaction. Hovering pauses the
-  timer. Pair with `bannerPosition` to anchor it and `bannerAutoDismissMs`
-  to tune (or disable) the timer. See [`docs/banner-mode.md`](docs/banner-mode.md).
+
+### Banner messages
+
+A message sent from Journy as a banner (`isBanner: true`) is not part of the
+widget or the list, in either display mode. It appears as a slim strip on one of
+six viewport edges while the widget is closed, and dismisses itself after 20
+seconds; hovering pauses the timer. See [`docs/banner-mode.md`](docs/banner-mode.md).
 
 ```javascript
-// Banner pinned to the top-right that disappears after 30s
+// Banners appear top-right and disappear after 30s; 0 keeps them until dismissed
 const messaging = new JournyMessages({
   writeKey: 'your-write-key',
   entityType: 'user',
-  displayMode: 'banner',
+  userId: 'user-123',
   bannerPosition: 'top-right',
   bannerAutoDismissMs: 30000,
-});
-
-// Sticky banner — never auto-dismisses
-const sticky = new JournyMessages({
-  writeKey: 'your-write-key',
-  entityType: 'user',
-  displayMode: 'banner',
-  bannerAutoDismissMs: 0,
 });
 ```
 
@@ -330,6 +358,7 @@ interface Message {
   status: MessageStatus;
   scope: MessageScope;
   message: string;             // HTML content (will be sanitized)
+  isBanner?: boolean;          // Shown as a banner instead of in the widget
   received: boolean;
   expired: boolean;
   createdAt: string;           // ISO 8601 timestamp
@@ -388,9 +417,9 @@ When using default styles, you can still customize by overriding these CSS class
 - `.journy-message-actions` - Action buttons container
 - `.journy-message-action` - Individual action button
 
-### Banner mode classes (`displayMode: 'banner'`)
+### Banner classes
 
-Banner mode renders outside the regular widget shell and exposes its own class set:
+A banner renders outside the regular widget shell and exposes its own class set:
 
 - `.journy-message-banner` - The banner container (navy panel, `position: fixed`,
   `cursor: grab` for the drag-to-reposition interaction)
